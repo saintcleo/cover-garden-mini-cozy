@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Cover Garden – Mini Cozy Pixel by Rochelle</title>
+<style>
+  :root{
+    --beige:#EEDCBF;     /* background */
+    --ink:#3b2d21;       /* dark outline */
+    --soil:#6B4A32;      /* soil block */
+    --soil2:#4E3626;     /* soil shadow */
+    --leaf1:#6FA766;     /* hedge light */
+    --leaf2:#3E7A4C;     /* hedge dark */
+    --flower:#F18BA8;    /* pink petals */
+    --flower2:#FFD166;   /* yellow center */
+    --cream:#EFE1C6;     /* UI/letters */
+    --ui:#F7E7C9;
+  }
+
+  html,body{height:100%;margin:0;background:var(--beige);font-family: "Courier New", monospace;}
+  *{box-sizing:border-box}
+  .wrap{display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px}
+  .title{
+    color:var(--cream); letter-spacing:1px; font-weight:900; font-size:22px; margin:2px 0 0;
+    text-shadow: 0 2px var(--ink), 2px 0 var(--ink), -2px 0 var(--ink), 0 -2px var(--ink);
+  }
+  .subtitle{margin:0;color:#7a6956}
+
+  /* Fixed “cover-ish” stage size with responsive scale */
+  .stage-outer{
+    width:min(630px, 96vw);
+    aspect-ratio: 630/500;
+    display:grid; place-items:center;
+  }
+  .stage{
+    width:630px; height:500px; position:relative; overflow:hidden;
+    background: var(--beige);
+    image-rendering: pixelated;
+    transform: scale(calc((min(630px, 96vw))/630));
+    transform-origin: top left;
+  }
+
+  /* Soil plaque like the cover (chunky with drop) */
+  .soil{
+    position:absolute; left:50%; top:170px; transform:translateX(-50%);
+    width:540px; height:250px; background:var(--soil);
+    border:6px solid var(--ink);
+    box-shadow: 0 10px 0 var(--soil2);
+  }
+
+  /* Hedge blob (two-tone blocks) */
+  .hedge{
+    position:absolute; left:50%; top:90px; transform:translateX(-50%);
+    width:560px; height:180px;
+    background:
+      linear-gradient(transparent 0 24px, var(--leaf2) 24px 48px, transparent 48px) left/100% 48px repeat-y,
+      linear-gradient(90deg, var(--leaf2) 0 24px, var(--leaf1) 24px 48px) left/48px 100% repeat-x,
+      var(--leaf1);
+    border:6px solid var(--ink);
+  }
+
+  /* Three planting spots (top-down) */
+  .bed{
+    position:absolute; left:50%; top:250px; transform:translateX(-50%);
+    width:500px; height:150px; display:grid; grid-template-columns:repeat(3,1fr); gap:16px; padding:16px;
+  }
+  .plot{
+    position:relative; background:#7A563A; border:5px solid #3d2a1a; box-shadow: inset 0 8px 0 #8c6747;
+    cursor:pointer;
+  }
+  .plot.selected{ outline:4px dashed var(--ink); outline-offset:-6px; }
+  .meter{
+    position:absolute; left:6px; top:6px; height:10px; width:calc(100% - 12px);
+    border:2px solid var(--ink); background:#00000022;
+  }
+  .meter .fill{height:100%; background:#7cd992}
+  .plant{ position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:32px; height:32px; }
+
+  /* UI */
+  .hud{ display:flex; gap:10px; flex-wrap:wrap; justify-content:center }
+  .chip{
+    background:var(--ui); border:3px solid var(--ink); padding:6px 10px; box-shadow:0 3px 0 var(--ink);
+    font-weight:700;
+  }
+  .btn{ cursor:pointer; }
+  .btn:active{ transform:translateY(1px); box-shadow:0 2px 0 var(--ink); }
+
+  .credits{ color:#7a6956; margin:4px 0 0; font-size:12px; text-align:center }
+
+  /* Tiny sun tokens */
+  .token{ position:absolute; right:6px; bottom:6px; background:var(--ui); border:3px solid var(--ink);
+    padding:2px 6px; font-weight:900; cursor:pointer; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="title">FLOWER GARDEN — MINI</div>
+    <p class="subtitle">Cozy pixel “cover edition” by Rochelle</p>
+
+    <div class="stage-outer">
+      <div class="stage" id="stage">
+        <div class="hedge"></div>
+        <div class="soil"></div>
+
+        <div class="bed" id="bed"><!-- JS inserts plots --></div>
+      </div>
+    </div>
+
+    <div class="hud">
+      <div class="chip">🌱 Seeds: <span id="seeds">3</span></div>
+      <div class="chip">💧 Water: <span id="water">3</span>/3</div>
+      <div class="chip">☀️ Sun: <span id="sun">0</span></div>
+      <button class="chip btn" id="plant">Plant</button>
+      <button class="chip btn" id="waterBtn">Water</button>
+      <button class="chip btn" id="harvest">Harvest</button>
+    </div>
+
+    <p class="credits">Tip: Water +1 and a ☀️ token appear every 20s. Fill a plot to 100% to harvest a bloom!</p>
+  </div>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const bed = $("#bed");
+  const ui = {seeds:$("#seeds"), water:$("#water"), sun:$("#sun")};
+  const btn = {plant:$("#plant"), water:$("#waterBtn"), harvest:$("#harvest")};
+
+  const STATE = {
+    plots: [], selected: 0,
+    seeds: 3, water: 3, sun: 0
+  };
+
+  const PLOTS = 3;
+  const FRAME = 60; // ms
+  const DECAY_W = 0.02, DECAY_S = 0.015; // per frame step
+  const GROW_RATE = 1.4; // base grow multiplier
+
+  function makePlot(i){
+    const el = document.createElement("div");
+    el.className = "plot"; el.tabIndex = 0;
+    const meter = document.createElement("div"); meter.className="meter";
+    const fill = document.createElement("div"); fill.className="fill"; meter.appendChild(fill);
+    el.appendChild(meter);
+    el.addEventListener("click", () => select(i));
+    bed.appendChild(el);
+
+    return { el, fill, planted:false, w:0, s:0, g:0, token:null };
+  }
+
+  function select(i){
+    STATE.selected = i;
+    [...document.querySelectorAll(".plot")].forEach((p,idx)=>p.classList.toggle("selected", idx===i));
+  }
+
+  function drawPlant(plot){
+    if (!plot.planted) { plot.el.querySelector("canvas")?.remove(); return; }
+    let c = plot.el.querySelector("canvas");
+    if(!c){ c = document.createElement("canvas"); c.className="plant"; c.width=32; c.height=32; plot.el.appendChild(c); }
+    const ctx = c.getContext("2d"); ctx.imageSmoothingEnabled=false;
+    ctx.clearRect(0,0,32,32);
+
+    // stem + leaves (top-down stylized)
+    ctx.fillStyle = "#5aa878"; ctx.fillRect(15,18,2,10);
+    ctx.fillRect(12,20,4,2); ctx.fillRect(16,20,4,2);
+
+    // bloom based on growth %
+    const p = plot.g/100;
+    if(p>0.2){
+      ctx.fillStyle = "#F18BA8"; // petals
+      ctx.fillRect(10,8,4,4); ctx.fillRect(18,8,4,4);
+      ctx.fillRect(14,6,4,4); ctx.fillRect(14,12,4,4);
+      ctx.fillStyle = "#FFD166"; // center
+      ctx.fillRect(15,9,2,2);
+    }
+  }
+
+  function updatePlot(plot){
+    if(!plot.planted) return;
+    plot.w = Math.max(0, plot.w - DECAY_W*1000/FRAME);
+    plot.s = Math.max(0, plot.s - DECAY_S*1000/FRAME);
+
+    const happy = (Math.min(plot.w,50)/50 + Math.min(plot.s,50)/50)/2;
+    plot.g = Math.min(100, plot.g + happy * GROW_RATE);
+    plot.fill.style.width = (plot.g|0) + "%";
+    drawPlant(plot);
+  }
+
+  function renderHUD(){
+    ui.seeds.textContent = STATE.seeds;
+    ui.water.textContent = STATE.water;
+    ui.sun.textContent = STATE.sun;
+  }
+
+  function init(){
+    for(let i=0;i<PLOTS;i++) STATE.plots.push(makePlot(i));
+    select(0); renderHUD();
+
+    btn.plant.addEventListener("click", () => {
+      const p = STATE.plots[STATE.selected];
+      if(STATE.seeds<=0 || p.planted) return;
+      p.planted = true; p.g=1; p.w=25; p.s=15;
+      STATE.seeds--; renderHUD(); drawPlant(p);
+    });
+
+    btn.water.addEventListener("click", () => {
+      const p = STATE.plots[STATE.selected];
+      if(!p.planted || STATE.water<=0) return;
+      p.w = Math.min(100, p.w + 35);
+      STATE.water--; renderHUD();
+    });
+
+    btn.harvest.addEventListener("click", () => {
+      const p = STATE.plots[STATE.selected];
+      if(p.g<100) return;
+      p.planted=false; p.g=0; p.w=0; p.s=0; p.fill.style.width="0%";
+      p.el.querySelector("canvas")?.remove();
+      STATE.seeds++; renderHUD();
+      // lil pop
+      const pop = document.createElement("div");
+      pop.className="token"; pop.textContent="+1 🌱";
+      p.el.appendChild(pop); setTimeout(()=>pop.remove(),900);
+    });
+
+    // sun token spawns every 20s on a random plot
+    setInterval(() => {
+      const i = Math.floor(Math.random()*STATE.plots.length);
+      const p = STATE.plots[i];
+      if(p.token) return;
+      const t = document.createElement("div"); t.className="token"; t.textContent="☀️";
+      t.addEventListener("click", () => {
+        STATE.sun++; p.s = Math.min(100, p.s+35); renderHUD(); t.remove(); p.token=null;
+      });
+      p.el.appendChild(t); p.token=t; setTimeout(()=>{t.remove(); p.token=null;}, 9000);
+    }, 20000);
+
+    // water refills to max 3 every 20s
+    setInterval(() => { STATE.water = Math.min(3, STATE.water+1); renderHUD(); }, 20000);
+
+    // loop
+    (function loop(){ STATE.plots.forEach(updatePlot); setTimeout(loop, FRAME); })();
+  }
+
+  window.addEventListener("load", init);
+})();
+</script>
+</body>
+</html>
